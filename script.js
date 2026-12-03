@@ -8,27 +8,27 @@ document.getElementById('calculateResourcesBtn').addEventListener('click', funct
     const rareDropIncrease = parseFloat(document.getElementById('rare_drop_increase').value)/100.0 || 0;
     const maneuverability = parseFloat(document.getElementById('maneuverability').value)/100.0|| 0;
 
-    // Calculate total dodge
-    const totalDodge = 0.5 + dodgePercentage + maneuverability / 2;
+    // Calculate total dodge (capped at 100%)
+    const totalDodge = Math.min(1.0, 0.5 + dodgePercentage + maneuverability / 2);
     const actionTime = 12;  // seconds
 
     // Calculate resources per hour
-    const resourcesPerHour = resourcesPerAction * numberOfDrones * totalDodge * (0.98 - rareDropIncrease) * 3600 / actionTime;
+    const resourcesPerHour = resourcesPerAction * numberOfDrones * totalDodge * (0.8 - rareDropIncrease) * 3600 / actionTime;
     
     // Calculate rare resources per hour
-    const rareResourcesPerHour = rareResourcesPerAction * numberOfDrones * totalDodge * (0.02 + rareDropIncrease) * 3600 / actionTime;
+    const rareResourcesPerHour = rareResourcesPerAction * numberOfDrones * totalDodge * (0.2 + rareDropIncrease) * 3600 / actionTime;
+
+    // Calculate amounts gathered in 24h
+    const resourcesPer24h = resourcesPerHour * 24;
+    const rareResourcesPer24h = rareResourcesPerHour * 24;
 
     // Calculate time to reach goals
-    const hoursTo32M = 32000000 / resourcesPerHour;
-    const hoursTo800k = 800000 / rareResourcesPerHour;
     const hoursTo1B = 1000000000 / resourcesPerHour;
     const hoursTo1MRare = 1000000 / rareResourcesPerHour;
 
     // Update results
-    document.getElementById('resources_per_hour').textContent = formatNumber(resourcesPerHour) + '/h';
-    document.getElementById('rare_resources_per_hour').textContent = formatNumber(rareResourcesPerHour) + '/h';
-    document.getElementById('hours_to_32m').textContent = formatNumber(hoursTo32M) + ' h';
-    document.getElementById('hours_to_800k').textContent = formatNumber(hoursTo800k) + ' h';
+    document.getElementById('resources_per_24h').textContent = formatNumber(resourcesPer24h);
+    document.getElementById('rare_resources_per_24h').textContent = formatNumber(rareResourcesPer24h);
     document.getElementById('time_to_1b').textContent = formatDuration(hoursTo1B);
     document.getElementById('time_to_1m_rare').textContent = formatDuration(hoursTo1MRare);
 });
