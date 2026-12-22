@@ -1,3 +1,7 @@
+2026-12-21
+- Test stations can now be placed on the universe map by clicking, each keeping its own range. Click the center of a placed station to remove it, or use "Clear placed" to remove them all
+- Hovering close systems in the universe map now selects the one nearest to the cursor
+
 2026-11-18
 - Resources calculator now shows the correct values assuming 12s action and also shows time needed to gather 1B resources and 1M rare resources
 

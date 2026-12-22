@@ -76,6 +76,9 @@ class UniverseMap {
         this.testStationRange = 10;
         this.testStationMouse = null;    // Map coordinates under the cursor, null when off-canvas
         this.hoveredUnexplored = null;   // Hovered undiscovered grid point
+        this.placedTestStations = [];    // Stations clicked onto the map: { x, y, radius }
+        this.hoveredPlacedStation = null; // Placed station under the cursor, a click removes it
+        this.clickStart = null;          // Where the mouse went down, null once it becomes a drag
         this.exploredKeys = new Set();   // Discovered system coordinates, see getCoordKey()
         this.testStationMaxRange = 100;  // Keeps countSystemsInRange cheap (it scans ~4*radius^2 points)
         this.minCoord = 1;               // Lowest grid coordinate, 0 if the loaded systems use it
@@ -174,6 +177,17 @@ class UniverseMap {
             });
         }
 
+        this.clearTestStationsButton = document.getElementById('clear_test_stations_btn');
+        if (this.clearTestStationsButton) {
+            this.clearTestStationsButton.addEventListener('click', () => {
+                this.placedTestStations = [];
+                this.hoveredPlacedStation = null;
+                this.updateClearTestStationsButton();
+                this.draw();
+            });
+        }
+        this.updateClearTestStationsButton();
+
         const testStationRangeInput = document.getElementById('test_station_range');
         if (testStationRangeInput) {
             const clampRange = (value) => Math.min(this.testStationMaxRange, Math.max(0, Number(value) || 0));
@@ -205,11 +219,12 @@ class UniverseMap {
         // Add event listeners
         this.canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
         this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
-        this.canvas.addEventListener('mouseup', () => this.handleMouseUp());
+        this.canvas.addEventListener('mouseup', (e) => this.handleMouseUp(e));
         this.canvas.addEventListener('wheel', (e) => this.handleWheel(e));
         this.canvas.addEventListener('mouseleave', () => {
             this.testStationMouse = null;
             this.hoveredUnexplored = null;
+            this.hoveredPlacedStation = null;
             this.draw();
         });
 
@@ -434,6 +449,17 @@ class UniverseMap {
             button.style.opacity = enabled ? '1' : '0.4';
             button.style.cursor = enabled ? 'pointer' : 'default';
         }
+    }
+
+    // Shows how many stations are placed; disabled while there are none to clear
+    updateClearTestStationsButton() {
+        const button = this.clearTestStationsButton;
+        if (!button) return;
+        const count = this.placedTestStations.length;
+        button.textContent = count > 0 ? `Clear placed (${count})` : 'Clear placed';
+        button.disabled = count === 0;
+        button.style.opacity = count > 0 ? '1' : '0.4';
+        button.style.cursor = count > 0 ? 'pointer' : 'default';
     }
 
     // Centers the map on a position, zooming in to a 500x500 area unless already closer.
@@ -940,31 +966,26 @@ class UniverseMap {
             }
         }
 
-        // Draw the test station circle under the tooltips
-        if (this.testStationEnabled && this.testStationMouse) {
-            const px = toPixelX(this.testStationMouse.x);
-            const py = toPixelY(this.testStationMouse.y);
-            const radius = this.getTestStationRadius();
-            const radiusX = (radius / this.mapSize) * graphWidth * this.zoomLevel;
-            const radiusY = (radius / this.mapSize) * graphHeight * this.zoomLevel;
-
+        // Draw placed test stations and the one following the cursor, under the tooltips
+        if (this.placedTestStations.length > 0 || (this.testStationEnabled && this.testStationMouse)) {
             ctx.save();
             ctx.beginPath();
             ctx.rect(padding.left, padding.top, graphWidth, graphHeight);
             ctx.clip();
-            ctx.beginPath();
-            ctx.ellipse(px, py, radiusX, radiusY, 0, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(255, 209, 102, 0.18)';
-            ctx.fill();
-            ctx.setLineDash([6, 4]);
-            ctx.strokeStyle = '#ffd166';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.beginPath();
-            ctx.arc(px, py, 3, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffd166';
-            ctx.fill();
+            for (const station of this.placedTestStations) {
+                this.drawTestStation(station, toPixelX, toPixelY, true);
+            }
+            // Labels go last so no circle covers them
+            for (const station of this.placedTestStations) {
+                this.drawTestStationLabel(station, toPixelX, toPixelY);
+            }
+            // Hidden over a placed station, where a click removes instead of placing
+            if (this.testStationEnabled && this.testStationMouse && !this.hoveredPlacedStation) {
+                this.drawTestStation(
+                    { ...this.testStationMouse, radius: this.getTestStationRadius() },
+                    toPixelX, toPixelY, false
+                );
+            }
             ctx.restore();
         }
 
@@ -1152,7 +1173,7 @@ class UniverseMap {
         // Draw system tooltip last so it sits above every other map element
         if (this.showPublicSystems && this.hoveredSystem) {
             this.drawSystemTooltip(this.hoveredSystem, toPixelX, toPixelY);
-            if (this.testStationEnabled) {
+            if (this.testStationEnabled && !this.hoveredPlacedStation) {
                 this.drawInfoBox(
                     this.getTestStationLines(this.hoveredSystem),
                     toPixelX(this.hoveredSystem.coordinate_x),
@@ -1166,6 +1187,17 @@ class UniverseMap {
         // Unexplored grid points never overlap a hovered system, so this also sits on top
         if (this.hoveredUnexplored) {
             this.drawUnexploredTooltip(this.hoveredUnexplored, toPixelX, toPixelY);
+        }
+
+        if (this.hoveredPlacedStation) {
+            const { x, y, radius } = this.hoveredPlacedStation;
+            const counts = this.countSystemsInRange(x, y, radius);
+            this.drawInfoBox([
+                { text: `Placed station (radius ${radius})`, color: '#ffd166', bold: true },
+                { text: `Unexplored in range: ${counts.unexplored}`, color: '#ffd166' },
+                { text: `Explored in range: ${counts.explored}`, color: '#9aa3b5' },
+                { text: 'Click to remove' }
+            ], toPixelX(x), toPixelY(y), '#ffd166', true);
         }
     }
 
@@ -1284,6 +1316,94 @@ class UniverseMap {
         ];
     }
 
+    // Range circle and center marker. Placed stations are solid, the cursor preview is dashed.
+    drawTestStation(station, toPixelX, toPixelY, placed) {
+        const ctx = this.ctx;
+        const px = toPixelX(station.x);
+        const py = toPixelY(station.y);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(
+            px, py,
+            toPixelX(station.x + station.radius) - px,
+            py - toPixelY(station.y + station.radius),
+            0, 0, Math.PI * 2
+        );
+        ctx.fillStyle = 'rgba(255, 209, 102, 0.18)';
+        ctx.fill();
+        if (!placed) ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(px, py, !placed ? 3 : station === this.hoveredPlacedStation ? 7 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd166';
+        ctx.fill();
+        if (placed) {
+            ctx.strokeStyle = '#073b4c';
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    // Semi-transparent coordinates just below a placed station's center
+    drawTestStationLabel(station, toPixelX, toPixelY) {
+        const ctx = this.ctx;
+        const text = `(${station.x}, ${station.y})`;
+        const px = toPixelX(station.x);
+        const top = toPixelY(station.y) + 10;
+
+        ctx.save();
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const boxWidth = ctx.measureText(text).width + 10;
+        ctx.globalAlpha = 0.7;
+        ctx.fillStyle = '#23283a';
+        ctx.beginPath();
+        ctx.roundRect(px - boxWidth / 2, top, boxWidth, 18, 5);
+        ctx.fill();
+        ctx.fillStyle = '#e6eaf3';
+        ctx.fillText(text, px, top + 3);
+        ctx.restore();
+    }
+
+    isInsideGraph(px, py) {
+        const padding = this.getPadding();
+        return px >= padding.left && px <= this.canvas.width - padding.right &&
+            py >= padding.top && py <= this.canvas.height - padding.bottom;
+    }
+
+    updateHoveredPlacedStation(mouseX, mouseY, toPixelX, toPixelY) {
+        this.hoveredPlacedStation = null;
+        if (this.isInsideGraph(mouseX, mouseY)) {
+            let nearestDistance = 8;
+            for (const station of this.placedTestStations) {
+                const distance = Math.hypot(mouseX - toPixelX(station.x), mouseY - toPixelY(station.y));
+                if (distance < nearestDistance) {
+                    this.hoveredPlacedStation = station;
+                    nearestDistance = distance;
+                }
+            }
+        }
+        this.canvas.style.cursor = this.hoveredPlacedStation ? 'pointer' : '';
+    }
+
+    // Place a station at the system named in the tooltip, or at the grid point under the cursor
+    placeTestStation() {
+        const hovered = (this.showPublicSystems && this.hoveredSystem) || this.hoveredUnexplored;
+        const x = hovered ? hovered.coordinate_x : Math.round(this.testStationMouse.x);
+        const y = hovered ? hovered.coordinate_y : Math.round(this.testStationMouse.y);
+        if (x < this.minCoord || y < this.minCoord || x > this.mapSize || y > this.mapSize) return;
+
+        // Snapping can land on a system that already has a station, so replace rather than stack
+        this.placedTestStations = this.placedTestStations.filter(s => s.x !== x || s.y !== y);
+        this.placedTestStations.push({ x, y, radius: this.getTestStationRadius() });
+    }
+
     // Draws a tooltip-style box next to a point, or above it to clear a tooltip already there
     drawInfoBox(lines, px, py, borderColor, above = false) {
         const ctx = this.ctx;
@@ -1337,13 +1457,13 @@ class UniverseMap {
         this.drawInfoBox([
             { text: `Unexplored system (${point.coordinate_x}, ${point.coordinate_y})`, bold: true },
             { text: 'Name / resources unknown', color: '#9aa3b5' },
-            ...(this.testStationEnabled ? this.getTestStationLines(point) : [])
+            ...(this.testStationEnabled && !this.hoveredPlacedStation ? this.getTestStationLines(point) : [])
         ], px, py, '#9aa3b5');
     }
 
     // Snap the cursor to the nearest grid point and treat it as hovered if it is undiscovered.
     // Runs after the other hover checks: stations keep priority, while systems and journey
-    // points only win if closer, because the checks above take the first match within 10px,
+    // points only win if closer, because the checks above accept anything within 10px,
     // which is often a neighbour once grid points are less than 10px apart.
     updateHoveredUnexplored(mouseX, mouseY, toPixelX, toPixelY, graphWidth, graphHeight) {
         const minPixelsPerUnit = 2; // Below this, grid points are too close to tell apart
@@ -1387,8 +1507,14 @@ class UniverseMap {
             y: this.offsetY + ((this.canvas.height - y - padding.bottom) / (graphHeight * this.zoomLevel)) * this.mapSize
         };
         this.hoveredUnexplored = null;
+        this.updateHoveredPlacedStation(x, y, toPixelX, toPixelY);
 
         if (this.isDragging) {
+            // A few pixels of movement still count as a click
+            if (this.clickStart && Math.hypot(x - this.clickStart.x, y - this.clickStart.y) > 4) {
+                this.clickStart = null;
+            }
+
             // Calculate the movement in coordinate space
             const dx = (x - this.lastX) / (graphWidth * this.zoomLevel) * this.mapSize;
             const dy = (y - this.lastY) / (graphHeight * this.zoomLevel) * this.mapSize;
@@ -1488,21 +1614,18 @@ class UniverseMap {
 
         // If not hovering over a journey point, check for systems
         if (!this.hoveredJourneyPoint) {
-            let found = false;
+            // Nearest rather than first match, so a test station lands on the system pointed at
+            let nearestDistance = 10;
+            this.hoveredSystem = null;
             for (const system of this.getVisibleSystems()) {
                 const systemX = padding.left + ((system.coordinate_x - this.offsetX) / this.mapSize) * graphWidth * this.zoomLevel;
                 const systemY = this.canvas.height - padding.bottom - ((system.coordinate_y - this.offsetY) / this.mapSize) * graphHeight * this.zoomLevel;
                 const distance = Math.sqrt(Math.pow(x - systemX, 2) + Math.pow(y - systemY, 2));
 
-                if (distance < 10) {
+                if (distance < nearestDistance) {
                     this.hoveredSystem = system;
-                    found = true;
-                    break;
+                    nearestDistance = distance;
                 }
-            }
-
-            if (!found) {
-                this.hoveredSystem = null;
             }
         }
 
@@ -1561,10 +1684,27 @@ class UniverseMap {
         const rect = this.canvas.getBoundingClientRect();
         this.lastX = e.clientX - rect.left;
         this.lastY = e.clientY - rect.top;
+        this.clickStart = e.button === 0 ? { x: this.lastX, y: this.lastY } : null;
     }
 
-    handleMouseUp() {
+    handleMouseUp(e) {
         this.isDragging = false;
+        if (!this.clickStart) return;
+        const { x, y } = this.clickStart;
+        this.clickStart = null;
+        if (!this.isInsideGraph(x, y)) return;
+
+        // Hover state can be stale after a zoom, so refresh it before acting on it
+        this.handleMouseMove(e);
+        if (this.hoveredPlacedStation) {
+            this.placedTestStations = this.placedTestStations.filter(s => s !== this.hoveredPlacedStation);
+        } else if (this.testStationEnabled) {
+            this.placeTestStation();
+        } else {
+            return;
+        }
+        this.updateClearTestStationsButton();
+        this.handleMouseMove(e);
     }
 
     handleWheel(e) {
